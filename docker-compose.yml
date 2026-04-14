@@ -1,0 +1,27 @@
+version: '3.8'
+
+services:
+  videoinsight:
+    build: .
+    container_name: videoinsight
+    restart: unless-stopped
+    ports:
+      - "8501:8501"
+    environment:
+      - GROQ_API_KEY=${GROQ_API_KEY}
+      - PROXY_URL=${PROXY_URL}
+    volumes:
+      - /tmp/videoinsight:/tmp/videoinsight
+    networks:
+      - coolify
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.videoinsight.rule=Host(`insta.ramongomessilva.com.br`)"
+      - "traefik.http.routers.videoinsight.entrypoints=https"
+      - "traefik.http.routers.videoinsight.tls=true"
+      - "traefik.http.routers.videoinsight.tls.certresolver=letsencrypt"
+      - "traefik.http.services.videoinsight.loadbalancer.server.port=8501"
+
+networks:
+  coolify:
+    external: true
