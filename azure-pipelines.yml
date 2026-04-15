@@ -10,6 +10,14 @@ pr: none
 pool:
   name: rah-self-hosted
 
+resources:
+  repositories:
+    - repository: templates
+      type: github
+      name: Rahgomes/rah-pipeline-templates
+      ref: main
+      endpoint: Rahgomes
+
 variables:
   - group: Telegram-Rah-Automation-Notifier-Credentials
   - group: VideoInsight-Credentials
@@ -17,121 +25,22 @@ variables:
     value: "VideoInsight"
 
 stages:
-  # ==================== BUILD ====================
-  - stage: Build
-    displayName: "Build Docker Image"
-    jobs:
-      - job: BuildJob
-        displayName: "Build"
-        steps:
-          - checkout: self
-            displayName: "Checkout source code"
+  - template: templates/stage-build.yml@templates
+    parameters:
+      appName: VideoInsight
+      imageName: videoinsight
 
-          - script: |
-              set -euo pipefail
-              COMMIT_SHORT=$(git rev-parse --short HEAD)
-              COMMIT_MSG=$(git log -1 --pretty=%s)
-              BRANCH=$(Build.SourceBranchName)
-              echo "##vso[task.setvariable variable=COMMIT_SHORT]$COMMIT_SHORT"
-              echo "##vso[task.setvariable variable=COMMIT_MSG]$COMMIT_MSG"
-
-              curl -s -X POST \
-                "https://api.telegram.org/bot$(TELEGRAM_BOT_TOKEN)/sendMessage" \
-                -H "Content-Type: application/json" \
-                -d "{
-                  \"chat_id\": \"$(TELEGRAM_CHAT_ID)\",
-                  \"text\": \"🔄 <b>DEPLOY $(APP_NAME) INICIADO</b>\nBranch: <code>$BRANCH</code>\nCommit: <code>$COMMIT_SHORT</code> — $COMMIT_MSG\",
-                  \"parse_mode\": \"HTML\"
-                }" > /dev/null
-            displayName: "Notify deploy started"
-            env:
-              TELEGRAM_BOT_TOKEN: $(TELEGRAM_BOT_TOKEN)
-              TELEGRAM_CHAT_ID: $(TELEGRAM_CHAT_ID)
-
-          - script: |
-              set -euo pipefail
-              echo "Building Docker image..."
-              docker build -t videoinsight:$(Build.BuildId) -t videoinsight:latest .
-              echo "Build completed successfully"
-              docker images videoinsight --format "table {{.Tag}}\t{{.Size}}\t{{.CreatedAt}}" | head -5
-            displayName: "Build Docker image"
-
-  # ==================== DEPLOY ====================
-  - stage: Deploy
-    displayName: "Deploy Production"
-    dependsOn: Build
-    condition: succeeded()
-    jobs:
-      - job: DeployJob
-        displayName: "Deploy insta.ramongomessilva.com.br"
-        steps:
-          - script: |
-              set -euo pipefail
-              echo "Stopping current container..."
-              docker stop videoinsight 2>/dev/null || true
-              docker rm videoinsight 2>/dev/null || true
-
-              echo "Starting new container..."
-              docker run -d \
-                --name videoinsight \
-                --restart unless-stopped \
-                --network coolify \
-                -e "GROQ_API_KEY=$(GROQ_API_KEY)" \
-                -e "PROXY_URL=$(PROXY_URL)" \
-                -v /tmp/videoinsight:/tmp/videoinsight \
-                -l "traefik.enable=true" \
-                -l "traefik.http.routers.videoinsight.rule=Host(\`insta.ramongomessilva.com.br\`)" \
-                -l "traefik.http.routers.videoinsight.entrypoints=https" \
-                -l "traefik.http.routers.videoinsight.tls=true" \
-                -l "traefik.http.routers.videoinsight.tls.certresolver=letsencrypt" \
-                -l "traefik.http.services.videoinsight.loadbalancer.server.port=8501" \
-                -l "coolify.managed=true" \
-                -l "coolify.applicationId=9" \
-                -l "coolify.type=application" \
-                -l "coolify.name=qkawyj4ilxdis42yliypm2z0" \
-                -l "coolify.resourceName=VideoInsight" \
-                -l "coolify.projectName=videoinsight" \
-                -l "coolify.environmentName=production" \
-                -l "coolify.serviceName=videoinsight" \
-                -l "coolify.pullRequestId=0" \
-                -l "coolify.version=4.0.0-beta.462" \
-                videoinsight:$(Build.BuildId)
-
-              echo "Waiting for container to be healthy..."
-              sleep 15
-              if docker ps --filter "name=videoinsight" --filter "status=running" | grep -q videoinsight; then
-                echo "Container is running"
-              else
-                echo "Container failed to start"
-                docker logs videoinsight --tail 50
-                exit 1
-              fi
-            displayName: "Deploy container"
-            env:
-              GROQ_API_KEY: $(GROQ_API_KEY)
-              PROXY_URL: $(PROXY_URL)
-
-          - script: |
-              set -euo pipefail
-              COMMIT_SHORT=$(git rev-parse --short HEAD)
-
-              STATUS="✅"
-              TITLE="DEPLOY CONCLUÍDO"
-              if ! docker ps --filter "name=videoinsight" --filter "status=running" | grep -q videoinsight; then
-                STATUS="❌"
-                TITLE="DEPLOY FALHOU"
-              fi
-
-              curl -s -X POST \
-                "https://api.telegram.org/bot$(TELEGRAM_BOT_TOKEN)/sendMessage" \
-                -H "Content-Type: application/json" \
-                -d "{
-                  \"chat_id\": \"$(TELEGRAM_CHAT_ID)\",
-                  \"text\": \"$STATUS <b>$TITLE — $(APP_NAME)</b>\nCommit: <code>$COMMIT_SHORT</code>\nURL: https://insta.ramongomessilva.com.br\",
-                  \"parse_mode\": \"HTML\"
-                }" > /dev/null
-            displayName: "Notify deploy result"
-            condition: always()
-            env:
-              TELEGRAM_BOT_TOKEN: $(TELEGRAM_BOT_TOKEN)
-              TELEGRAM_CHAT_ID: $(TELEGRAM_CHAT_ID)
+  - template: templates/stage-deploy.yml@templates
+    parameters:
+      appName: VideoInsight
+      containerName: videoinsight
+      imageName: videoinsight
+      domain: insta.ramongomessilva.com.br
+      port: "8501"
+      coolifyAppId: "9"
+      coolifyUuid: qkawyj4ilxdis42yliypm2z0
+      coolifyResourceName: VideoInsight
+      coolifyProjectName: videoinsight
+      volumes: "/tmp/videoinsight:/tmp/videoinsight"
+      healthWait: 15
+      envFlags: '-e "GROQ_API_KEY=$(GROQ_API_KEY)" -e "PROXY_URL=$(PROXY_URL)"'
